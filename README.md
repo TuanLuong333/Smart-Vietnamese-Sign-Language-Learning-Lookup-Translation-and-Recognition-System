@@ -2,6 +2,24 @@
 
 Smart Sign Language là ứng dụng web hỗ trợ học, tra cứu, dịch và nhận diện ngôn ngữ ký hiệu. Dự án kết hợp giao diện React, API Express, cơ sở dữ liệu SQLite cục bộ và một inference server FastAPI riêng cho tính năng nhận diện bằng camera.
 
+## Chạy dự án trên Linux
+
+Cài Node.js 20.19 hoặc 22.12 trở lên và Python 3.10–3.13 có hỗ trợ `venv`. Từ thư mục gốc, chạy:
+
+```bash
+bash SmartSignLanguage/start-dev.sh
+```
+
+Lần đầu script cài các dependency Node theo lockfile và tạo `.venv` cho FastAPI. Mở `http://localhost:8080`. Inference chạy ở `http://localhost:8000/health`. Nhấn `Ctrl+C` để dừng cả hai dịch vụ.
+
+Trang `/recognition` có chế độ **VSL Beta** khi FastAPI nạp được ba mô hình Keras từ bài nộp CoReach T18. Chế độ này nhận chuỗi khung hình từ webcam hoặc video và hiển thị 50 nhãn VSL. Webcam VSL dùng cơ chế xác nhận và tránh ghi lặp của T22. Các chế độ Words, Alphabet và Numbers vẫn dùng mô hình ASL. Trong bài học ASL, nút luyện camera xuất hiện cho các từ mà chế độ Words hỗ trợ. Dashboard hiển thị kết quả luyện tập đã lưu.
+
+Chọn **VSL** trong Learn, Lookup hoặc Translate để dùng danh mục 50 nhãn T18. Launcher tự nạp catalog demo đi kèm repo tại `SmartSignLanguage/demo-data/vsl/catalog.json`. Learn ghi tiến độ xem theo tài khoản. Translate ghép các clip theo thứ tự cụm từ.
+
+Trang `/translate` có mẫu ASL cho số 0–6 trích từ video trong repo. Bộ mẫu đi kèm còn có landmark `Hello Thank you` tạo từ hai video ASL đã dùng trong dự án. Video Google Drive được chia sẻ công khai phát khi có kết nối mạng. Video riêng tư cần service account có quyền đọc.
+
+Xem [danh mục bài nộp và trạng thái tích hợp CoReach](SmartSignLanguage/docs/nhom-13/README.md).
+
 ## Tính Năng Chính
 
 - Học ngôn ngữ ký hiệu theo chủ đề, bài học và video minh họa.
@@ -44,7 +62,6 @@ Smart Sign Language là ứng dụng web hỗ trợ học, tra cứu, dịch và
 - TensorFlow
 - MediaPipe
 - OpenCV
-- ONNX Runtime
 
 ## Cấu Trúc Thư Mục
 
@@ -67,8 +84,8 @@ Smart Sign Language là ứng dụng web hỗ trợ học, tra cứu, dịch và
 
 ## Yêu Cầu Môi Trường
 
-- Node.js 20 trở lên được khuyến nghị.
-- npm hoặc pnpm.
+- Node.js 20.19 hoặc 22.12 trở lên.
+- pnpm 10 hoặc Corepack.
 - Python 3.10 trở lên cho AI inference server.
 - Git.
 - Camera/webcam nếu muốn dùng tính năng nhận diện.
@@ -77,7 +94,7 @@ Smart Sign Language là ứng dụng web hỗ trợ học, tra cứu, dịch và
 
 ```bash
 cd SmartSignLanguage
-npm install
+corepack pnpm install --frozen-lockfile
 ```
 
 Tạo file `.env` từ file mẫu:
@@ -187,7 +204,6 @@ Một số file được tạo cục bộ hoặc có kích thước lớn, khôn
 - `SmartSignLanguage/data/`
 - `SmartSignLanguage/.env`
 - `SmartSignLanguage/service-account-key.json`
-- `SmartSignLanguage/public/data/combined_avg_landmarks.json`
 - Cache Python như `__pycache__/`
 - File log như `*.log`
 
@@ -197,11 +213,11 @@ Nếu cần dùng tính năng dịch dựa trên landmark, đặt file dữ li�
 SmartSignLanguage/public/data/combined_avg_landmarks.json
 ```
 
-File này có thể rất lớn, nên được tải về hoặc sinh lại cục bộ thay vì commit vào repository.
+Repo chứa bộ landmark mẫu cho phần demo. Nếu dùng bộ landmark đầy đủ có kích thước lớn, cài bộ dữ liệu đó cục bộ tại cùng đường dẫn.
 
 ## Google Drive Video
 
-Backend có endpoint proxy video từ Google Drive. Nếu dùng tính năng này, cần đặt service account key tại:
+Backend phát video công khai qua proxy Google Drive. Để phát video riêng tư, đặt service account key tại:
 
 ```text
 SmartSignLanguage/service-account-key.json

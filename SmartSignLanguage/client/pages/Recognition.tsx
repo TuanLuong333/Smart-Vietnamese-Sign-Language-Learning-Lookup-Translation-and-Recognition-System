@@ -11,7 +11,7 @@ import { PremiumPageHeader } from "@/components/PremiumPage";
 import { useCamera } from "@/hooks/use-camera";
 import { useHandDetection } from "@/hooks/use-hand-detection";
 import { useAuthStore } from "@/hooks/use-auth";
-import { useLearningStore } from "@/hooks/use-learning-store";
+import { useLearningStore, type RecognitionPracticeResult } from "@/hooks/use-learning-store";
 import { vocabularyCards } from "@shared/vocabulary";
 import { buildRecognitionSuggestion } from "@shared/sign-metadata";
 import {
@@ -38,6 +38,7 @@ interface RecognitionResult {
   gesture: string;
   confidence: number;
   handedness: string;
+  feedback?: "uncertain" | "cooldown";
 }
 
 interface Stats {
@@ -64,6 +65,12 @@ interface InferencePrediction {
   confidence_scores?: number[];
   bbox?: number[] | null;
   model?: string;
+  practiceReceipt?: string;
+  stability?: {
+    window_size: number;
+    matching_votes: number;
+    should_record: boolean;
+  };
   training_metadata?: {
     frames_ready?: number;
     frames_per_video?: number;
@@ -76,7 +83,7 @@ interface HandDetectionOverlay {
   confidence: number[];
 }
 
-type RecognitionMode = "words" | "alnum" | "numbers";
+type RecognitionMode = "words" | "alnum" | "numbers" | "vsl";
 type RecognitionSource = "camera" | "upload";
 type UploadedMediaType = "image" | "video";
 type LessonPracticeState = {
@@ -118,11 +125,21 @@ const RECOGNITION_MODES: Array<{
     value: "numbers",
     label: "Numbers",
   },
+  {
+    value: "vsl",
+    label: "VSL Beta",
+  },
 ];
 
-async function resetServerSequence(mode: RecognitionMode) {
+function inferenceUrl(endpoint: string, mode: RecognitionMode, sessionId?: string) {
+  const query = new URLSearchParams({ mode });
+  if (sessionId) query.set("session_id", sessionId);
+  return `${API_BASE_URL}/api/${endpoint}?${query}`;
+}
+
+async function resetSequence(mode: RecognitionMode, sessionId: string) {
   try {
-    await fetch(`${API_BASE_URL}/api/reset-sequence?mode=${mode}`, {
+    await fetch(inferenceUrl("reset-sequence", mode, sessionId), {
       method: "POST",
     });
   } catch (err) {
@@ -143,10 +160,12 @@ function videoToJpegBlob(video: HTMLVideoElement): Promise<Blob | null> {
   });
 }
 
-function canvasToJpegBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
-  return new Promise((resolve) => {
-    canvas.toBlob(resolve, "image/jpeg", 0.82);
-  });
+async function readInference(response: Response): Promise<InferencePrediction> {
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof data.detail === "string" ? data.detail : "The recognition service could not process this request.");
+  }
+  return data;
 }
 
 function normalizeGestureLabel(value: string) {
@@ -234,7 +253,7 @@ export default function Recognition() {
       practiceState.cardId &&
       practiceState.expectedWord,
     );
-  const { user } = useAuthStore();
+  const { user, token } = useAuthStore();
   const userId = user?.id || "guest";
   const learningStore = useLearningStore();
   const { videoRef, canvasRef, isActive, error, startCamera, stopCamera } =
@@ -245,6 +264,9 @@ export default function Recognition() {
   const animationFrameRef = useRef<number | null>(null);
   const currentFrameRef = useRef(0);
   const isProcessingRef = useRef(false);
+  const runRef = useRef<AbortController | null>(null);
+  const practiceSessionRef = useRef("");
+  const practiceCountRef = useRef({ attempts: 0, correct: 0 });
   const startTimeRef = useRef<number>(Date.now());
   const latestDetectionRef = useRef<HandDetectionOverlay | null>(null);
   const lastHandSeenAtRef = useRef(0);
@@ -253,11 +275,10 @@ export default function Recognition() {
   const predictionWindowRef = useRef<RecognitionResult[]>([]);
   const lastAcceptedRef = useRef<RecognitionResult | null>(null);
   const lastServerResetAtRef = useRef(0);
-  const practiceSavedRef = useRef(false);
+  const practiceFinishedRef = useRef(false);
   const practiceStartedAtRef = useRef(Date.now());
   const uploadedVideoUrlRef = useRef<string | null>(null);
   const uploadedFileRef = useRef<File | null>(null);
-  const uploadedImageRef = useRef<HTMLImageElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isRunning, setIsRunning] = useState(false);
@@ -285,10 +306,54 @@ export default function Recognition() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [recognitionMode, setRecognitionMode] =
     useState<RecognitionMode>("words");
+  const [vslLabels, setVslLabels] = useState<string[] | null>(null);
+  const [sessionId] = useState(() => {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  });
+  const resetServerSequence = useCallback(
+    (mode: RecognitionMode) => resetSequence(mode, sessionId),
+    [sessionId],
+  );
+  const vslAvailable = vslLabels !== null && !isLessonPractice;
+  const canPredict = serverConnected && (recognitionMode !== "vsl" || vslAvailable);
   const { detectHands } = useHandDetection(
     isRunning && recognitionSource === "camera",
   );
   const [practiceFeedback, setPracticeFeedback] = useState<string | null>(null);
+  const [pendingPractice, setPendingPractice] = useState<RecognitionPracticeResult | null>(null);
+  const [savingPractice, setSavingPractice] = useState(false);
+  const [practiceError, setPracticeError] = useState<string | null>(null);
+  const cancelRun = () => {
+    runRef.current?.abort();
+    runRef.current = null;
+    isProcessingRef.current = false;
+    setIsRunning(false);
+  };
+  const clearPractice = () => {
+    practiceFinishedRef.current = false;
+    practiceStartedAtRef.current = Date.now();
+    practiceCountRef.current = { attempts: 0, correct: 0 };
+    setPendingPractice(null);
+    setPracticeError(null);
+    setPracticeFeedback(null);
+    setPracticeAttempts([]);
+  };
+
+  const savePractice = async () => {
+    if (!pendingPractice || savingPractice) return;
+    setSavingPractice(true);
+    setPracticeError(null);
+    try {
+      await learningStore.saveRecognitionPracticeResult(userId, pendingPractice);
+      setPendingPractice(null);
+      setPracticeFeedback("Practice result saved.");
+    } catch {
+      setPracticeError("Could not save this result. Try again.");
+    } finally {
+      setSavingPractice(false);
+    }
+  };
   const [practiceAttempts, setPracticeAttempts] = useState<
     Array<{
       predictedWord: string;
@@ -304,18 +369,29 @@ export default function Recognition() {
       try {
         const response = await fetch(`${API_BASE_URL}/health`);
         if (response.ok) {
+          const health = await response.json().catch(() => null);
+          const labels = health?.vsl?.labels;
+          setVslLabels(
+            health?.vsl?.available === true
+              ? (Array.isArray(labels)
+                  ? labels.filter((label): label is string => typeof label === "string")
+                  : [])
+              : null,
+          );
           setServerConnected(true);
           setServerError(null);
           return;
         }
 
         setServerConnected(false);
+        setVslLabels(null);
         setServerError("Inference server returned an unhealthy status");
         setLiveResult(null);
         latestDetectionRef.current = null;
         missedHandFramesRef.current = 0;
       } catch (err) {
         setServerConnected(false);
+        setVslLabels(null);
         setServerError("Cannot connect to inference server");
         setLiveResult(null);
         latestDetectionRef.current = null;
@@ -330,6 +406,7 @@ export default function Recognition() {
 
   useEffect(() => {
     return () => {
+      runRef.current?.abort();
       if (uploadedVideoUrlRef.current) {
         URL.revokeObjectURL(uploadedVideoUrlRef.current);
       }
@@ -337,79 +414,38 @@ export default function Recognition() {
   }, []);
 
   const predictFrame = useCallback(
-    async (video: HTMLVideoElement): Promise<InferencePrediction | null> => {
-      if (!serverConnected || isProcessingRef.current) return null;
-
+    async (video: HTMLVideoElement, run: AbortController): Promise<InferencePrediction | null> => {
+      if (!canPredict || isProcessingRef.current || run.signal.aborted) return null;
       isProcessingRef.current = true;
-
       try {
         const blob = await videoToJpegBlob(video);
-        if (!blob) return null;
-
-        const formData = new FormData();
-        formData.append("file", blob, "frame.jpg");
-
+        if (!blob || run.signal.aborted) return null;
+        const form = new FormData();
+        form.append("file", blob, "frame.jpg");
+        const query = new URLSearchParams({ session_id: practiceSessionRef.current });
+        const lessonFrame = token && isLessonPractice && practiceState.lessonId && practiceState.cardId;
+        if (lessonFrame) {
+          query.set("lessonId", practiceState.lessonId!);
+          query.set("cardId", practiceState.cardId!);
+        }
         const response = await fetch(
-          `${API_BASE_URL}/api/predict?mode=${recognitionMode}`,
+          lessonFrame ? `/api/learning/recognition-practice/predict?${query}` : inferenceUrl("predict", recognitionMode, sessionId),
           {
             method: "POST",
-            body: formData,
+            body: form,
+            signal: run.signal,
+            headers: lessonFrame ? { Authorization: `Bearer ${token}` } : undefined,
           },
         );
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(`Prediction failed: ${errorText}`);
-        }
-
-        const data = await response.json();
-        return data;
+        return await readInference(response);
       } catch (err) {
-        console.error("Prediction error:", err);
+        if (!run.signal.aborted) console.error("Prediction error:", err);
         return null;
       } finally {
-        isProcessingRef.current = false;
+        if (runRef.current === run) isProcessingRef.current = false;
       }
     },
-    [recognitionMode, serverConnected],
-  );
-
-  const predictCanvasFrame = useCallback(
-    async (canvas: HTMLCanvasElement): Promise<InferencePrediction | null> => {
-      if (!serverConnected || isProcessingRef.current) return null;
-
-      isProcessingRef.current = true;
-
-      try {
-        const blob = await canvasToJpegBlob(canvas);
-        if (!blob) return null;
-
-        const formData = new FormData();
-        formData.append("file", blob, "frame.jpg");
-
-        const response = await fetch(
-          `${API_BASE_URL}/api/predict?mode=${recognitionMode}`,
-          {
-            method: "POST",
-            body: formData,
-          },
-        );
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(`Prediction failed: ${errorText}`);
-        }
-
-        const data = await response.json();
-        return data;
-      } catch (err) {
-        console.error("Image prediction error:", err);
-        return null;
-      } finally {
-        isProcessingRef.current = false;
-      }
-    },
-    [recognitionMode, serverConnected],
+    [canPredict, recognitionMode, sessionId, token, isLessonPractice, practiceState.lessonId, practiceState.cardId],
   );
 
   const processFrame = useCallback(() => {
@@ -490,12 +526,14 @@ export default function Recognition() {
     currentFrameRef.current += 1;
 
     const now = Date.now();
+    const run = runRef.current;
     if (
-      serverConnected &&
+      run && !run.signal.aborted && !isProcessingRef.current && serverConnected &&
       now - lastPredictionRequestedAtRef.current >= PREDICTION_INTERVAL_MS
     ) {
       lastPredictionRequestedAtRef.current = now;
-      predictFrame(video).then((prediction) => {
+      predictFrame(video, run).then((prediction) => {
+        if (runRef.current !== run || run.signal.aborted) return;
         if (!prediction) {
           missedHandFramesRef.current += 1;
 
@@ -542,6 +580,24 @@ export default function Recognition() {
               prediction.handedness,
               prediction.landmarks.length,
             ),
+          });
+          return;
+        }
+
+        if (prediction.status === "uncertain") {
+          missedHandFramesRef.current = 0;
+          lastHandSeenAtRef.current = Date.now();
+          latestDetectionRef.current = {
+            landmarks: prediction.landmarks,
+            handedness: prediction.handedness,
+            confidence: prediction.confidence_scores ?? [],
+          };
+          setLiveResult({
+            timestamp: Date.now(),
+            gesture: "",
+            confidence: 0,
+            handedness: "",
+            feedback: "uncertain",
           });
           return;
         }
@@ -600,14 +656,13 @@ export default function Recognition() {
           practiceState.lessonId &&
           practiceState.cardId &&
           practiceState.expectedWord &&
-          !practiceSavedRef.current
+          !practiceFinishedRef.current && prediction.stability?.should_record !== false
         ) {
           const expected = comparableGestureLabel(practiceState.expectedWord);
           const predicted = comparableGestureLabel(newResult.gesture);
-          const stabilityScore = calculateStability(
-            predictionWindowRef.current,
-            newResult.gesture,
-          );
+          const stabilityScore = prediction.stability
+            ? prediction.stability.matching_votes / prediction.stability.window_size
+            : calculateStability([...predictionWindowRef.current, newResult], newResult.gesture);
           const passedThreshold =
             prediction.confidence >= LESSON_PRACTICE_CONFIDENCE &&
             stabilityScore >= 0.6;
@@ -634,46 +689,47 @@ export default function Recognition() {
 
             setPracticeFeedback(suggestion);
 
-            const nextAttempts = [
-              ...practiceAttempts,
-              {
-                predictedWord: newResult.gesture,
-                isCorrect,
-                confidence: prediction.confidence,
-                stabilityScore,
-                suggestion,
-              },
-            ].slice(-PRACTICE_MAX_ATTEMPTS);
-            setPracticeAttempts(nextAttempts);
-
-            const correctCount = nextAttempts.filter(
-              (attempt) => attempt.isCorrect,
-            ).length;
-            const practicePassed = correctCount >= PRACTICE_REQUIRED_CORRECT;
-
-            if (
-              practicePassed ||
-              nextAttempts.length >= PRACTICE_MAX_ATTEMPTS
-            ) {
-              practiceSavedRef.current = true;
-            }
-
-            void learningStore.saveRecognitionPracticeResult(userId, {
-              lessonId: practiceState.lessonId,
-              cardId: practiceState.cardId,
-              expectedWord: practiceState.expectedWord,
+            const counts = practiceCountRef.current;
+            counts.attempts += 1;
+            counts.correct += Number(isCorrect);
+            setPracticeAttempts((previous) => [...previous, {
               predictedWord: newResult.gesture,
-              isCorrect: practicePassed,
+              isCorrect,
               confidence: prediction.confidence,
-              confusedWith: isCorrect ? undefined : newResult.gesture,
-              suggestion,
-              attemptCount: nextAttempts.length,
-              durationMs: Date.now() - practiceStartedAtRef.current,
               stabilityScore,
-              passedThreshold,
-              createdAt: new Date().toISOString(),
-            });
+              suggestion,
+            }]);
+            const practicePassed = isCorrect && counts.correct >= PRACTICE_REQUIRED_CORRECT;
+            if (practicePassed || counts.attempts >= PRACTICE_MAX_ATTEMPTS) {
+              practiceFinishedRef.current = true;
+              setPendingPractice({
+                attemptId: crypto.randomUUID(),
+                practiceReceipt: prediction.practiceReceipt,
+                lessonId: practiceState.lessonId,
+                cardId: practiceState.cardId,
+                expectedWord: practiceState.expectedWord,
+                predictedWord: prediction.gesture,
+                isCorrect: practicePassed,
+                confidence: prediction.confidence,
+                confusedWith: isCorrect ? undefined : newResult.gesture,
+                suggestion,
+                attemptCount: counts.attempts,
+                durationMs: Date.now() - practiceStartedAtRef.current,
+                stabilityScore,
+                passedThreshold,
+                createdAt: new Date().toISOString(),
+              });
+            }
           }
+        }
+
+        if (prediction.stability) {
+          if (prediction.stability.should_record) {
+            setResults((previous) => [newResult, ...previous].slice(0, 50));
+          } else {
+            setLiveResult({ ...newResult, feedback: "cooldown" });
+          }
+          return;
         }
 
         if (prediction.confidence < minAcceptedConfidence) {
@@ -714,6 +770,7 @@ export default function Recognition() {
     practiceState.lessonId,
     recognitionMode,
     recognitionSource,
+    resetServerSequence,
     serverConnected,
     showBoundingBox,
     showLandmarks,
@@ -733,7 +790,6 @@ export default function Recognition() {
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
       }
-      isProcessingRef.current = false;
     };
   }, [isRunning, processFrame, recognitionSource]);
 
@@ -774,207 +830,61 @@ export default function Recognition() {
     return () => clearInterval(interval);
   }, [isRunning, results]);
 
-  const prepareUploadedImage = async () => {
-    const image = uploadedImageRef.current;
-    const canvas = canvasRef.current;
-
-    if (!image || !canvas) {
-      setUploadedVideoError("Please choose an image file before starting.");
-      return false;
-    }
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      setUploadedVideoError("Unable to prepare the uploaded image.");
-      return false;
-    }
-
-    const width = image.naturalWidth || 640;
-    const height = image.naturalHeight || 480;
-    canvas.width = width;
-    canvas.height = height;
-    ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(image, 0, 0, width, height);
-    return true;
-  };
-
-  const predictUploadedImage = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const maxAttempts = 24;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      if (!uploadedImageRef.current) return;
-
-      const prediction = await predictCanvasFrame(canvas);
-      if (!prediction) {
-        setLiveResult({
-          timestamp: Date.now(),
-          gesture: "No hand detected",
-          confidence: 0,
-          handedness: "Unknown",
-        });
-        continue;
-      }
-
-      if (prediction.landmarks.length > 0) {
-        latestDetectionRef.current = {
-          landmarks: prediction.landmarks,
-          handedness: prediction.handedness,
-          confidence: prediction.confidence_scores ?? [],
-        };
-        lastHandSeenAtRef.current = Date.now();
-        missedHandFramesRef.current = 0;
-      }
-
-      if (prediction.status === "warming_up") {
-        const framesReady =
-          prediction.training_metadata?.frames_ready ?? attempt;
-        const framesRequired =
-          prediction.training_metadata?.frames_per_video ?? 20;
-
-        setLiveResult({
-          timestamp: Date.now(),
-          gesture: `Collecting frames ${framesReady}/${framesRequired}`,
-          confidence: 0,
-          handedness: formatDetectedHands(
-            prediction.handedness,
-            prediction.landmarks.length,
-          ),
-        });
-        continue;
-      }
-
-      if (prediction.status !== "success") {
-        setLiveResult({
-          timestamp: Date.now(),
-          gesture: "No hand detected",
-          confidence: 0,
-          handedness: "Unknown",
-        });
-        continue;
-      }
-
-      const newResult: RecognitionResult = {
-        timestamp: Date.now(),
-        gesture: normalizeGestureLabel(prediction.gesture),
-        confidence: prediction.confidence,
-        handedness: formatDetectedHands(
-          prediction.handedness,
-          prediction.landmarks.length,
-        ),
-      };
-
-      setLiveResult(newResult);
-
-      const minAcceptedConfidence =
-        recognitionMode === "numbers"
-          ? NUMBER_MIN_ACCEPTED_CONFIDENCE
-          : recognitionMode === "alnum"
-            ? ALNUM_MIN_ACCEPTED_CONFIDENCE
-            : MIN_ACCEPTED_CONFIDENCE;
-
-      if (prediction.confidence >= minAcceptedConfidence) {
-        lastAcceptedRef.current = newResult;
-        setResults((prev) => [newResult, ...prev].slice(0, 50));
-      }
-
-      setIsRunning(false);
-      return;
-    }
-
-    setIsRunning(false);
-  };
-
-  const predictUploadedVideo = async () => {
-    const file = uploadedFileRef.current;
-    if (!file || uploadedMediaType !== "video") {
-      setUploadedVideoError("Please choose a video file before starting.");
-      setIsRunning(false);
-      return;
-    }
-
-    isProcessingRef.current = true;
+  const predictUpload = async (file: File, type: UploadedMediaType, run: AbortController) => {
     setLiveResult({
       timestamp: Date.now(),
-      gesture: "Processing uploaded video",
+      gesture: type === "video" ? "Processing uploaded video" : "Processing uploaded image",
       confidence: 0,
       handedness: "Unknown",
     });
-
+    const timeout = window.setTimeout(() => {
+      if (runRef.current !== run) return;
+      run.abort();
+      setUploadedVideoError("Recognition timed out. Try a shorter clip or a smaller file.");
+      setLiveResult(null);
+    }, 90000);
     try {
-      const formData = new FormData();
-      formData.append("file", file, file.name);
-
-      const response = await fetch(
-        `${API_BASE_URL}/api/predict-video?mode=${recognitionMode}`,
-        {
-          method: "POST",
-          body: formData,
-        },
-      );
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Video prediction failed: ${errorText}`);
-      }
-
-      const prediction = (await response.json()) as InferencePrediction;
-      if (prediction.landmarks.length > 0) {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const endpoint = type === "video" ? "predict-video" : "predict";
+      const response = await fetch(inferenceUrl(endpoint, recognitionMode), {
+        method: "POST", body: form, signal: run.signal,
+      });
+      const prediction = await readInference(response);
+      if (runRef.current !== run || run.signal.aborted) return;
+      if (prediction.landmarks.length) {
         latestDetectionRef.current = {
           landmarks: prediction.landmarks,
           handedness: prediction.handedness,
           confidence: prediction.confidence_scores ?? [],
         };
       }
-
       if (prediction.status !== "success") {
-        setUploadedVideoError(
-          prediction.gesture || "No readable hand frames detected in this video.",
-        );
-        setLiveResult({
-          timestamp: Date.now(),
-          gesture: prediction.gesture || "No hand detected",
-          confidence: 0,
-          handedness: formatDetectedHands(
-            prediction.handedness,
-            prediction.landmarks.length,
-          ),
-        });
+        setUploadedVideoError(prediction.gesture || "No hand was detected. Try another file.");
+        setLiveResult(null);
         return;
       }
-
-      const newResult: RecognitionResult = {
+      const result: RecognitionResult = {
         timestamp: Date.now(),
         gesture: normalizeGestureLabel(prediction.gesture),
         confidence: prediction.confidence,
-        handedness: formatDetectedHands(
-          prediction.handedness,
-          prediction.landmarks.length,
-        ),
+        handedness: formatDetectedHands(prediction.handedness, prediction.landmarks.length),
       };
-      const minAcceptedConfidence =
-        recognitionMode === "numbers"
-          ? NUMBER_MIN_ACCEPTED_CONFIDENCE
-          : recognitionMode === "alnum"
-            ? ALNUM_MIN_ACCEPTED_CONFIDENCE
-            : MIN_ACCEPTED_CONFIDENCE;
-
-      setUploadedVideoError(null);
-      setLiveResult(newResult);
-      if (prediction.confidence >= minAcceptedConfidence) {
-        lastAcceptedRef.current = newResult;
-        setResults((prev) => [newResult, ...prev].slice(0, 50));
+      setLiveResult(result);
+      const threshold = recognitionMode === "numbers" ? NUMBER_MIN_ACCEPTED_CONFIDENCE
+        : recognitionMode === "alnum" ? ALNUM_MIN_ACCEPTED_CONFIDENCE : MIN_ACCEPTED_CONFIDENCE;
+      if (result.confidence >= threshold) setResults((previous) => [result, ...previous].slice(0, 50));
+    } catch (error) {
+      if (!run.signal.aborted && runRef.current === run) {
+        setUploadedVideoError(error instanceof Error ? error.message : "Unable to process this file.");
+        setLiveResult(null);
       }
-    } catch (err) {
-      console.error("Uploaded video prediction error:", err);
-      setUploadedVideoError(
-        err instanceof Error ? err.message : "Unable to process this video.",
-      );
-      setLiveResult(null);
     } finally {
-      isProcessingRef.current = false;
-      setIsRunning(false);
+      window.clearTimeout(timeout);
+      if (runRef.current === run) {
+        runRef.current = null;
+        setIsRunning(false);
+      }
     }
   };
 
@@ -982,15 +892,27 @@ export default function Recognition() {
     const file = event.target.files?.[0];
     if (!file) return;
 
-    const isImage = file.type.startsWith("image/");
-    const isVideo = file.type.startsWith("video/");
+    const isImage = ["image/jpeg", "image/png", "image/webp"].includes(file.type);
+    const isVideo = ["video/mp4", "video/webm"].includes(file.type);
 
     if (!isImage && !isVideo) {
-      setUploadedVideoError("Please select a valid image or video file.");
+      setUploadedVideoError("Choose a JPEG, PNG, WebP, MP4, or WebM file.");
+      event.target.value = "";
+      return;
+    }
+    if (isImage && recognitionMode === "vsl") {
+      setUploadedVideoError("VSL Beta needs a video showing the complete sign.");
       event.target.value = "";
       return;
     }
 
+    const limit = isImage ? 15 : 100;
+    if (file.size > limit * 1024 * 1024) {
+      setUploadedVideoError(`${isImage ? "Images" : "Videos"} must be ${limit} MiB or smaller.`);
+      event.target.value = "";
+      return;
+    }
+    cancelRun();
     if (uploadedVideoUrlRef.current) {
       URL.revokeObjectURL(uploadedVideoUrlRef.current);
     }
@@ -1019,13 +941,10 @@ export default function Recognition() {
       video.load();
     }
 
-    uploadedImageRef.current = null;
-
     if (isImage) {
       const image = new Image();
       image.onload = () => {
-        uploadedImageRef.current = image;
-
+        if (uploadedVideoUrlRef.current !== nextUrl) return;
         const canvas = canvasRef.current;
         const ctx = canvas?.getContext("2d");
         if (!canvas || !ctx) return;
@@ -1036,12 +955,13 @@ export default function Recognition() {
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
       };
       image.onerror = () => {
+        if (uploadedVideoUrlRef.current !== nextUrl) return;
+        uploadedFileRef.current = null;
         setUploadedVideoError("Unable to load this image. Try another file.");
         URL.revokeObjectURL(nextUrl);
         if (uploadedVideoUrlRef.current === nextUrl) {
           uploadedVideoUrlRef.current = null;
         }
-        uploadedImageRef.current = null;
         setUploadedVideoName(null);
       };
       image.src = nextUrl;
@@ -1062,7 +982,7 @@ export default function Recognition() {
   const handleSourceChange = (source: RecognitionSource) => {
     if (source === recognitionSource) return;
 
-    setIsRunning(false);
+    cancelRun();
     resetServerSequence(recognitionMode);
     latestDetectionRef.current = null;
     setLiveResult(null);
@@ -1090,7 +1010,10 @@ export default function Recognition() {
         video.load();
       }
 
-      if (uploadedMediaType === "image" && recognitionMode === "words") {
+      if (
+        uploadedMediaType === "image" &&
+        (recognitionMode === "words" || recognitionMode === "vsl")
+      ) {
         setRecognitionMode("alnum");
         resetServerSequence("alnum");
       }
@@ -1100,50 +1023,32 @@ export default function Recognition() {
   };
 
   const handleStart = async () => {
-    try {
-      if (recognitionSource === "camera" && !isActive) {
-        await startCamera();
-      }
-
-      if (recognitionSource === "upload") {
-        if (uploadedMediaType === "image" && recognitionMode === "words") {
-          setUploadedVideoError(
-            "Image upload supports Alphabet and Numbers modes only.",
-          );
-          setRecognitionMode("alnum");
-          await resetServerSequence("alnum");
-          return;
-        }
-
-        if (uploadedMediaType === "image") {
-          const isImageReady = await prepareUploadedImage();
-          if (!isImageReady) return;
-        } else if (!uploadedFileRef.current) {
-          setUploadedVideoError("Please choose an image or video file first.");
-          return;
-        }
-      }
-
-      await resetServerSequence(recognitionMode);
-      startTimeRef.current = Date.now();
-      practiceStartedAtRef.current = Date.now();
-      setIsRunning(true);
-
-      if (recognitionSource === "upload") {
-        if (uploadedMediaType === "video") {
-          void predictUploadedVideo();
-        } else {
-          void predictUploadedImage();
-        }
-      }
-    } catch (err) {
-      console.error("Failed to start recognition:", err);
-      setIsRunning(false);
+    if (!canPredict || runRef.current) return;
+    const file = uploadedFileRef.current;
+    if (recognitionSource === "upload" && (!file || !uploadedMediaType)) {
+      setUploadedVideoError("Please choose an image or video file first.");
+      return;
+    }
+    const run = new AbortController();
+    runRef.current = run;
+    practiceSessionRef.current = crypto.randomUUID();
+    setUploadedVideoError(null);
+    setIsRunning(true);
+    startTimeRef.current = Date.now();
+    practiceStartedAtRef.current = Date.now();
+    if (recognitionSource === "upload" && file && uploadedMediaType) {
+      void predictUpload(file, uploadedMediaType, run);
+      return;
+    }
+    await resetServerSequence(recognitionMode);
+    if (run.signal.aborted) return;
+    if (!isActive && !(await startCamera())) {
+      if (runRef.current === run) cancelRun();
     }
   };
 
   const handleStop = () => {
-    setIsRunning(false);
+    cancelRun();
     resetServerSequence(recognitionMode);
     if (recognitionSource === "camera") {
       stopCamera();
@@ -1160,10 +1065,7 @@ export default function Recognition() {
     predictionWindowRef.current = [];
     lastAcceptedRef.current = null;
     lastServerResetAtRef.current = Date.now();
-    practiceSavedRef.current = false;
-    practiceStartedAtRef.current = Date.now();
-    setPracticeFeedback(null);
-    setPracticeAttempts([]);
+    clearPractice();
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current);
     }
@@ -1173,6 +1075,8 @@ export default function Recognition() {
   };
 
   const handleReset = () => {
+    cancelRun();
+    stopCamera();
     resetServerSequence(recognitionMode);
     setResults([]);
     latestDetectionRef.current = null;
@@ -1183,10 +1087,7 @@ export default function Recognition() {
     predictionWindowRef.current = [];
     lastAcceptedRef.current = null;
     lastServerResetAtRef.current = Date.now();
-    practiceSavedRef.current = false;
-    practiceStartedAtRef.current = Date.now();
-    setPracticeFeedback(null);
-    setPracticeAttempts([]);
+    clearPractice();
     currentFrameRef.current = 0;
     if (recognitionSource === "upload" && videoRef.current) {
       videoRef.current.pause();
@@ -1205,13 +1106,16 @@ export default function Recognition() {
     if (
       recognitionSource === "upload" &&
       uploadedMediaType === "image" &&
-      mode === "words"
+      (mode === "words" || mode === "vsl")
     ) {
       setUploadedVideoError(
         "Image upload supports Alphabet and Numbers modes only.",
       );
       return;
     }
+    cancelRun();
+    stopCamera();
+    setUploadedVideoError(null);
     setRecognitionMode(mode);
     resetServerSequence(mode);
     setResults([]);
@@ -1223,10 +1127,7 @@ export default function Recognition() {
     predictionWindowRef.current = [];
     lastAcceptedRef.current = null;
     lastServerResetAtRef.current = Date.now();
-    practiceSavedRef.current = false;
-    practiceStartedAtRef.current = Date.now();
-    setPracticeFeedback(null);
-    setPracticeAttempts([]);
+    clearPractice();
     currentFrameRef.current = 0;
   };
 
@@ -1290,9 +1191,7 @@ export default function Recognition() {
                       Target sign: {practiceState.expectedWord}
                     </h2>
                     <p className="text-sm text-muted-foreground">
-                      Result is saved when the AI detects the target with at
-                      least {Math.round(LESSON_PRACTICE_CONFIDENCE * 100)}%
-                      confidence.
+                      Confirm the target twice, then choose Save Result to add the round to your history.
                     </p>
                     {practiceFeedback && (
                       <p className="mt-3 text-sm font-medium">
@@ -1319,7 +1218,11 @@ export default function Recognition() {
                     <Button variant="outline" asChild>
                       <Link to="/learn">Watch Demo Again</Link>
                     </Button>
-                    <Button variant="outline" onClick={handleReset}>
+                    <Button onClick={savePractice} disabled={!pendingPractice || savingPractice}>
+                      {savingPractice ? "Saving..." : "Save Result"}
+                    </Button>
+                    {practiceError && <p role="alert" className="text-sm text-destructive">{practiceError}</p>}
+                    <Button variant="outline" onClick={handleReset} disabled={savingPractice}>
                       Retry
                     </Button>
                     <Button
@@ -1499,7 +1402,7 @@ export default function Recognition() {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*,video/*"
+                      accept={recognitionMode === "vsl" ? "video/mp4,video/webm" : "image/jpeg,image/png,image/webp,video/mp4,video/webm"}
                       className="hidden"
                       onChange={handleMediaUpload}
                     />
@@ -1511,8 +1414,9 @@ export default function Recognition() {
                             {uploadedVideoName || "No file selected"}
                           </p>
                           <p className="text-sm text-muted-foreground">
-                            Choose a video for any mode, or a JPG/PNG image for
-                            Alphabet and Numbers.
+                            {recognitionMode === "vsl"
+                              ? "Upload a short video showing one complete sign."
+                              : "Choose a video for any mode, or a JPG/PNG image for Alphabet and Numbers."}
                           </p>
                           {uploadedVideoError && (
                             <p className="mt-1 text-sm text-red-600">
@@ -1527,19 +1431,26 @@ export default function Recognition() {
                       <p className="mb-1.5 text-sm font-medium">
                         Recognition mode
                       </p>
-                      <div className="grid grid-cols-3 gap-2">
-                        {RECOGNITION_MODES.map((mode) => {
+                      <div className={`grid gap-2 ${vslAvailable ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
+                        {RECOGNITION_MODES.filter(
+                          ({ value }) => value !== "vsl" || vslAvailable,
+                        ).map((mode) => {
                           const isSelected = recognitionMode === mode.value;
                           const isUploadWordsDisabled =
                             recognitionSource === "upload" &&
                             uploadedMediaType === "image" &&
-                            mode.value === "words";
+                            (mode.value === "words" || mode.value === "vsl");
                           return (
                             <Button
                               key={mode.value}
                               type="button"
                               variant={isSelected ? "default" : "outline"}
-                              disabled={isUploadWordsDisabled}
+                              aria-pressed={isSelected}
+                              disabled={
+                                isUploadWordsDisabled ||
+                                (isRunning &&
+                                  (recognitionMode === "vsl" || mode.value === "vsl"))
+                              }
                               onClick={() => handleModeChange(mode.value)}
                               className="h-9"
                             >
@@ -1548,6 +1459,32 @@ export default function Recognition() {
                           );
                         })}
                       </div>
+                      {recognitionMode === "vsl" && (
+                        <div className="mt-3 space-y-2 text-sm text-muted-foreground">
+                          {vslAvailable ? (
+                            <>
+                              <p>
+                                Vietnamese Sign Language beta. Use a webcam or
+                                video and show one sign at a time, keeping both
+                                hands in view. Predictions may be inaccurate,
+                                especially with unfamiliar signers or camera setups.
+                              </p>
+                              {vslLabels && vslLabels.length > 0 && (
+                                <details>
+                                  <summary className="cursor-pointer font-medium">
+                                    Model vocabulary ({vslLabels.length} signs)
+                                  </summary>
+                                  <p className="mt-2 max-h-32 overflow-y-auto">
+                                    {vslLabels.join(", ")}
+                                  </p>
+                                </details>
+                              )}
+                            </>
+                          ) : (
+                            <p role="status">VSL Beta is unavailable.</p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1557,7 +1494,7 @@ export default function Recognition() {
                         onClick={handleStart}
                         data-tour="recognition-start"
                         disabled={
-                          !serverConnected ||
+                          !canPredict ||
                           (recognitionSource === "upload" && !uploadedVideoName)
                         }
                         className="gap-2"
@@ -1603,13 +1540,23 @@ export default function Recognition() {
                     </div>
                   </div>
 
-                  {latestResult ? (
+                  {latestResult?.feedback === "uncertain" ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      Not confident yet. Show one complete sign, keeping your
+                      hands in frame.
+                    </p>
+                  ) : latestResult ? (
                     <div className="space-y-4">
                       <div>
                         <p className="text-sm text-muted-foreground">Gesture</p>
                         <p className="text-4xl font-bold tracking-tight">
                           {latestResult.gesture}
                         </p>
+                        {latestResult.feedback === "cooldown" && (
+                          <p role="status" className="mt-1 text-sm text-muted-foreground">
+                            Sign recognized. Waiting before adding another repeat.
+                          </p>
+                        )}
                       </div>
                       <div>
                         <div className="mb-2 flex justify-between text-sm">

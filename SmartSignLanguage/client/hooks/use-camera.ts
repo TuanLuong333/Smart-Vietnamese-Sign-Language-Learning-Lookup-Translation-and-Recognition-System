@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export interface CameraOptions {
   width?: number;
@@ -12,9 +12,25 @@ interface CameraHook {
   isActive: boolean;
   hasPermission: boolean;
   error: string | null;
-  startCamera: () => Promise<void>;
+  startCamera: () => Promise<boolean>;
   stopCamera: () => void;
   takeScreenshot: () => string | null;
+}
+
+function cameraErrorMessage(error: unknown) {
+  if (error instanceof DOMException) {
+    switch (error.name) {
+      case "NotAllowedError":
+      case "SecurityError":
+        return "Camera access was blocked. Allow camera access in your browser settings and try again.";
+      case "NotFoundError":
+      case "OverconstrainedError":
+        return "No suitable camera was found. Connect a webcam and try again.";
+      case "NotReadableError":
+        return "The camera could not be opened. Close other apps using it and try again.";
+    }
+  }
+  return "The camera could not start. Check your webcam and try again.";
 }
 
 export function useCamera(options: CameraOptions = {}): CameraHook {
@@ -24,16 +40,40 @@ export function useCamera(options: CameraOptions = {}): CameraHook {
   const [isActive, setIsActive] = useState(false);
   const [hasPermission, setHasPermission] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isMountedRef = useRef(true);
+  const cameraAttemptRef = useRef(0);
 
   const { width = 640, height = 480, facingMode = "user" } = options;
 
-  const startCamera = async () => {
-    try {
-      if (videoRef.current && streamRef.current && isActive) {
-        return;
-      }
+  const releaseCamera = useCallback(() => {
+    cameraAttemptRef.current += 1;
+    const stream = streamRef.current;
+    streamRef.current = null;
+    stream?.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
+    const video = videoRef.current;
+    if (video && video.srcObject === stream) video.srcObject = null;
+  }, []);
 
+  const stopCamera = () => {
+    releaseCamera();
+    setIsActive(false);
+    setError(null);
+  };
+
+  const startCamera = async (): Promise<boolean> => {
+    if (isActive) return true;
+    setError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError(
+        "Camera access requires HTTPS or localhost and a supported browser.",
+      );
+      return false;
+    }
+    const attempt = ++cameraAttemptRef.current;
+
+    try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           width: { ideal: width },
@@ -42,79 +82,44 @@ export function useCamera(options: CameraOptions = {}): CameraHook {
         },
         audio: false,
       });
-
-      if (!videoRef.current) {
+      const video = videoRef.current;
+      if (attempt !== cameraAttemptRef.current || !video) {
         stream.getTracks().forEach((track) => track.stop());
-        return;
+        return false;
       }
-
-      videoRef.current.srcObject = stream;
       streamRef.current = stream;
+      const track = stream.getVideoTracks()[0];
+      if (!track || track.readyState === "ended") {
+        throw new DOMException("No live camera track", "NotFoundError");
+      }
+      track.onended = () => {
+        if (streamRef.current !== stream) return;
+        releaseCamera();
+        setIsActive(false);
+        setError(
+          "The camera disconnected. Reconnect your webcam and start recognition again.",
+        );
+      };
+
+      video.srcObject = stream;
+      await video.play();
+      if (attempt !== cameraAttemptRef.current) return false;
+
+      if (canvasRef.current) {
+        canvasRef.current.width = video.videoWidth || width;
+        canvasRef.current.height = video.videoHeight || height;
+      }
       setHasPermission(true);
-      setError(null);
-
-      await new Promise<void>((resolve) => {
-        const video = videoRef.current;
-        if (!video) {
-          resolve();
-          return;
-        }
-
-        let resolved = false;
-        let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-        const setupVideo = () => {
-          if (resolved) return;
-          resolved = true;
-
-          if (timeoutId) {
-            clearTimeout(timeoutId);
-          }
-
-          const currentVideo = videoRef.current;
-          if (
-            isMountedRef.current &&
-            currentVideo &&
-            currentVideo.isConnected &&
-            currentVideo.srcObject &&
-            canvasRef.current
-          ) {
-            canvasRef.current.width = currentVideo.videoWidth || width;
-            canvasRef.current.height = currentVideo.videoHeight || height;
-            currentVideo.play().catch((err) => {
-              if (err instanceof DOMException && err.name === "AbortError") {
-                return;
-              }
-              console.error("Video play error:", err);
-            });
-          }
-          resolve();
-        };
-
-        video.onloadedmetadata = setupVideo;
-        timeoutId = setTimeout(setupVideo, 1000);
-      });
-
       setIsActive(true);
+      return true;
     } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : "Failed to access camera";
-      setError(errorMessage);
+      if (attempt !== cameraAttemptRef.current) return false;
+      releaseCamera();
       setHasPermission(false);
       setIsActive(false);
-      console.error("Camera access error:", err);
+      setError(cameraErrorMessage(err));
+      return false;
     }
-  };
-
-  const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setIsActive(false);
   };
 
   const takeScreenshot = (): string | null => {
@@ -142,14 +147,7 @@ export function useCamera(options: CameraOptions = {}): CameraHook {
     }
   };
 
-  useEffect(() => {
-    isMountedRef.current = true;
-
-    return () => {
-      isMountedRef.current = false;
-      stopCamera();
-    };
-  }, []);
+  useEffect(() => releaseCamera, [releaseCamera]);
 
   return {
     videoRef,
