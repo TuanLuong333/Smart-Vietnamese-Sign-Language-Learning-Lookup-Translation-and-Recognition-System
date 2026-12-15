@@ -1,0 +1,389 @@
+/** @import must precede all other statements */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Lexend:wght@400;600;700&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /**
+   * Tailwind CSS theme - Sign Language Platform
+   * tailwind.config.ts expects the following color variables to be expressed as HSL values.
+   * A different format will require also updating the theme in tailwind.config.ts.
+  */
+  :root {
+    /* Light mode - Clean, modern, accessible */
+    --background: 0 0% 100%;
+    --foreground: 220 13% 20%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 220 13% 20%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 13% 20%;
+
+    /* Primary: Modern blue (Google/Duolingo inspired) */
+    --primary: 217 91% 60%;
+    --primary-foreground: 0 0% 100%;
+
+    /* Secondary: Soft purple for inclusive feel */
+    --secondary: 260 84% 60%;
+    --secondary-foreground: 0 0% 100%;
+
+    --muted: 220 13% 91%;
+    --muted-foreground: 220 13% 45%;
+
+    /* Accent: Warm color for CTAs */
+    --accent: 37 92% 50%;
+    --accent-foreground: 220 13% 20%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 220 13% 91%;
+    --input: 220 13% 96%;
+    --ring: 217 91% 60%;
+
+    --radius: 0.75rem;
+
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 220 13% 20%;
+    --sidebar-primary: 217 91% 60%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 260 84% 60%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 220 13% 91%;
+    --sidebar-ring: 217 91% 60%;
+  }
+
+  .dark {
+    --background: 220 13% 13%;
+    --foreground: 220 13% 95%;
+
+    --card: 220 13% 18%;
+    --card-foreground: 220 13% 95%;
+
+    --popover: 220 13% 18%;
+    --popover-foreground: 220 13% 95%;
+
+    --primary: 217 91% 60%;
+    --primary-foreground: 220 13% 13%;
+
+    --secondary: 260 84% 60%;
+    --secondary-foreground: 220 13% 13%;
+
+    --muted: 220 13% 35%;
+    --muted-foreground: 220 13% 65%;
+
+    --accent: 37 92% 50%;
+    --accent-foreground: 220 13% 13%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 220 13% 13%;
+
+    --border: 220 13% 25%;
+    --input: 220 13% 20%;
+    --ring: 217 91% 60%;
+    --sidebar-background: 220 13% 13%;
+    --sidebar-foreground: 220 13% 95%;
+    --sidebar-primary: 217 91% 60%;
+    --sidebar-primary-foreground: 220 13% 13%;
+    --sidebar-accent: 260 84% 60%;
+    --sidebar-accent-foreground: 220 13% 13%;
+    --sidebar-border: 220 13% 25%;
+    --sidebar-ring: 217 91% 60%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  :where(p, span, li, h1, h2, h3, h4, h5, h6, a, button, label, td, th) {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  pre,
+  code {
+    overflow-x: auto;
+    white-space: pre;
+  }
+}
+
+@layer utilities {
+  .ssl-page-shell {
+    width: min(100%, 80rem);
+    margin-inline: auto;
+  }
+
+  .ssl-app-page {
+    min-height: 100vh;
+    background:
+      radial-gradient(
+        circle at 88% 3%,
+        rgba(6, 182, 212, 0.1),
+        transparent 24rem
+      ),
+      radial-gradient(
+        circle at 5% 20%,
+        rgba(139, 92, 246, 0.1),
+        transparent 28rem
+      ),
+      linear-gradient(145deg, #fbfdff, #f8f7ff 55%, #f2fdff);
+  }
+
+  .dark .ssl-app-page {
+    background:
+      radial-gradient(
+        circle at 88% 3%,
+        rgba(6, 182, 212, 0.1),
+        transparent 24rem
+      ),
+      radial-gradient(
+        circle at 5% 20%,
+        rgba(139, 92, 246, 0.14),
+        transparent 28rem
+      ),
+      linear-gradient(145deg, #07111f, #10112b 55%, #061c28);
+  }
+
+  .ssl-app-page [class*="bg-card"],
+  .ssl-app-page [class*="bg-white"],
+  .ssl-premium-card {
+    box-shadow:
+      0 18px 48px rgba(76, 29, 149, 0.07),
+      inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  }
+
+  .ssl-app-page input,
+  .ssl-app-page textarea,
+  .ssl-app-page [role="combobox"] {
+    border-color: rgba(148, 163, 184, 0.32);
+    background: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(12px);
+  }
+
+  .dark .ssl-app-page input,
+  .dark .ssl-app-page textarea,
+  .dark .ssl-app-page [role="combobox"] {
+    border-color: rgba(255, 255, 255, 0.1);
+    background: rgba(15, 23, 42, 0.66);
+  }
+
+  .ssl-page-hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    border-radius: 1.75rem;
+    background:
+      radial-gradient(
+        circle at 88% 5%,
+        rgba(6, 182, 212, 0.18),
+        transparent 18rem
+      ),
+      radial-gradient(
+        circle at 4% 100%,
+        rgba(52, 211, 153, 0.12),
+        transparent 16rem
+      ),
+      linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.84),
+        rgba(246, 242, 255, 0.8)
+      );
+    padding: 1.5rem;
+    min-height: clamp(10.5rem, 14vw, 11.5rem);
+    box-shadow:
+      0 22px 54px rgba(76, 29, 149, 0.1),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(22px);
+  }
+
+  @media (max-width: 767px) {
+    .ssl-page-hero {
+      min-height: auto;
+    }
+  }
+
+  .dark .ssl-page-hero {
+    border-color: rgba(255, 255, 255, 0.12);
+    background:
+      radial-gradient(
+        circle at 88% 5%,
+        rgba(6, 182, 212, 0.16),
+        transparent 18rem
+      ),
+      radial-gradient(
+        circle at 4% 100%,
+        rgba(52, 211, 153, 0.08),
+        transparent 16rem
+      ),
+      linear-gradient(135deg, rgba(30, 20, 62, 0.82), rgba(10, 24, 40, 0.82));
+  }
+
+  .ssl-page-grid {
+    position: absolute;
+    inset: 0;
+    opacity: 0.42;
+    background-image:
+      linear-gradient(rgba(139, 92, 246, 0.09) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(139, 92, 246, 0.09) 1px, transparent 1px);
+    background-size: 34px 34px;
+    mask-image: linear-gradient(to right, black, transparent 88%);
+  }
+
+  .ssl-page-orb {
+    position: absolute;
+    border-radius: 9999px;
+    filter: blur(34px);
+  }
+
+  .ssl-page-orb-violet {
+    right: 8%;
+    top: -2.5rem;
+    height: 9rem;
+    width: 9rem;
+    background: rgba(139, 92, 246, 0.2);
+  }
+
+  .ssl-page-orb-cyan {
+    bottom: -4rem;
+    left: 26%;
+    height: 9rem;
+    width: 9rem;
+    background: rgba(6, 182, 212, 0.15);
+  }
+
+  .ssl-page-icon {
+    display: flex;
+    height: 3.5rem;
+    width: 3.5rem;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    border-radius: 1rem;
+    color: #7c3aed;
+    background: rgba(255, 255, 255, 0.72);
+    box-shadow: 0 14px 28px rgba(124, 58, 237, 0.14);
+    backdrop-filter: blur(12px);
+  }
+
+  .dark .ssl-page-icon {
+    border-color: rgba(255, 255, 255, 0.12);
+    color: #c4b5fd;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .ssl-auth-page {
+    min-height: 100vh;
+    background:
+      radial-gradient(
+        circle at 14% 10%,
+        rgba(139, 92, 246, 0.14),
+        transparent 26rem
+      ),
+      radial-gradient(
+        circle at 90% 88%,
+        rgba(6, 182, 212, 0.14),
+        transparent 24rem
+      ),
+      linear-gradient(145deg, #fbfdff, #f7f5ff);
+  }
+
+  .dark .ssl-auth-page {
+    background: linear-gradient(145deg, #07111f, #10112b);
+  }
+
+  .ssl-auth-visual {
+    position: relative;
+    isolation: isolate;
+    display: none;
+    min-height: 40rem;
+    overflow: hidden;
+    border-radius: 2rem;
+    padding: 3rem;
+    background:
+      radial-gradient(
+        circle at 70% 20%,
+        rgba(6, 182, 212, 0.28),
+        transparent 20rem
+      ),
+      radial-gradient(
+        circle at 20% 88%,
+        rgba(52, 211, 153, 0.2),
+        transparent 18rem
+      ),
+      linear-gradient(145deg, #6d28d9, #312e81 58%, #155e75);
+    box-shadow: 0 30px 80px rgba(76, 29, 149, 0.22);
+  }
+
+  @media (min-width: 1024px) {
+    .ssl-auth-visual {
+      display: flex;
+      align-items: center;
+    }
+  }
+
+  .perspective-1000 {
+    perspective: 1000px;
+  }
+  .rotate-x-12 {
+    transform: rotateX(12deg);
+  }
+  .-rotate-x-12 {
+    transform: rotateX(-12deg);
+  }
+  .font-kids {
+    font-family: "Lexend", "Inter", sans-serif;
+  }
+
+  .quiz-fireworks {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 10;
+  }
+
+  .quiz-firework {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border-radius: 9999px;
+    background: #f59e0b;
+    box-shadow:
+      0 -26px #fbbf24,
+      0 26px #fde68a,
+      26px 0 #f59e0b,
+      -26px 0 #fbbf24,
+      18px 18px #fde68a,
+      -18px 18px #f59e0b,
+      18px -18px #fbbf24,
+      -18px -18px #fde68a;
+    opacity: 0;
+    filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.8));
+    animation: quiz-firework-pop 1100ms ease-out forwards;
+  }
+
+  @keyframes quiz-firework-pop {
+    0% {
+      transform: scale(0.15);
+      opacity: 0;
+    }
+    20% {
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1.8);
+      opacity: 0;
+    }
+  }
+}
