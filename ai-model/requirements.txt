@@ -1,0 +1,9 @@
+fastapi>=0.104.1
+uvicorn>=0.24.0
+python-multipart>=0.0.6
+opencv-contrib-python>=4.8.0
+pillow>=10.0.0
+numpy>=1.24.0
+tensorflow-cpu>=2.20.0; sys_platform == "linux" and platform_machine == "x86_64"
+tensorflow>=2.20.0; sys_platform != "linux" or platform_machine != "x86_64"
+mediapipe>=0.10.14
