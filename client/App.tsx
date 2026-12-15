@@ -13,6 +13,7 @@ import { useAuthStore } from "@/hooks/use-auth";
 import { useLearningStore } from "@/hooks/use-learning-store";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
+import Learn from "./pages/Learn";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 
@@ -56,6 +57,7 @@ function AppContent() {
             <FirstVisitGuide />
             <Routes>
               <Route path="/" element={<Index />} />
+              <Route path="/learn/*" element={<Learn />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
