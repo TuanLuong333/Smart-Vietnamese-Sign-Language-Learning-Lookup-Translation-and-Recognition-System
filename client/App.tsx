@@ -22,6 +22,9 @@ import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Feedback from "./pages/Feedback";
+import AdminContent from "./pages/AdminContent";
+import AdminAnalytics from "./pages/AdminAnalytics";
+import AdminOperations from "./pages/AdminOperations";
 
 const queryClient = new QueryClient();
 
@@ -72,6 +75,9 @@ function AppContent() {
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
               <Route path="/feedback" element={<Feedback />} />
+              <Route path="/admin/content" element={<AdminContent />} />
+              <Route path="/admin/analytics" element={<AdminAnalytics />} />
+              <Route path="/admin/operations" element={<AdminOperations />} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
               <Route path="*" element={<NotFound />} />
             </Routes>
