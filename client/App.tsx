@@ -17,8 +17,11 @@ import Learn from "./pages/Learn";
 import Lookup from "./pages/Lookup";
 import Translate from "./pages/Translate";
 import Recognition from "./pages/Recognition";
+import Profile from "./pages/Profile";
+import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import Feedback from "./pages/Feedback";
 
 const queryClient = new QueryClient();
 
@@ -64,8 +67,11 @@ function AppContent() {
               <Route path="/lookup" element={<Lookup />} />
               <Route path="/translate" element={<Translate />} />
               <Route path="/recognition" element={<Recognition />} />
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/profile" element={<Profile />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/feedback" element={<Feedback />} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
               <Route path="*" element={<NotFound />} />
             </Routes>
