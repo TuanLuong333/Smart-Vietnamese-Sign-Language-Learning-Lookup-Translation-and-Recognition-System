@@ -16,6 +16,7 @@ import NotFound from "./pages/NotFound";
 import Learn from "./pages/Learn";
 import Lookup from "./pages/Lookup";
 import Translate from "./pages/Translate";
+import Recognition from "./pages/Recognition";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 
@@ -62,6 +63,7 @@ function AppContent() {
               <Route path="/learn/*" element={<Learn />} />
               <Route path="/lookup" element={<Lookup />} />
               <Route path="/translate" element={<Translate />} />
+              <Route path="/recognition" element={<Recognition />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
