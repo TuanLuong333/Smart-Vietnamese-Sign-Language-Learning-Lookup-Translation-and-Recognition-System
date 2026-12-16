@@ -1,0 +1,102 @@
+# ===== DATASET FOLDERS (EXCLUDE THESE) =====
+datasetTTNM/
+Gesture Image Data/
+Gesture Image Pre-Processed Data/
+*.zip
+Sign-Language-Interpreter-using-Deep-Learning-master/
+
+# ===== PYTHON =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+!SmartSignLanguage/client/lib/
+!SmartSignLanguage/client/lib/**
+
+# ===== NODE & FRONTEND =====
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+SmartSignLanguage/node_modules/
+SmartSignLanguage/dist/
+SmartSignLanguage/.vite/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+frontend/pnpm-debug.log*
+
+# ===== IDE & EDITOR =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ===== DOCKER =====
+.docker/
+
+# ===== DATABASE =====
+backend/uploads/
+backend/instance/
+*.db
+*.sqlite
+*.sqlite3
+
+# ===== ML MODELS & DATA =====
+ml-service/models/
+ml-service/data/
+*.h5
+!SmartSignLanguage/ai-model/model/gesture_model.h5
+!SmartSignLanguage/legacy-converters/Sign-to-Text-Convertor/gesture_model.h5
+*.pkl
+!SmartSignLanguage/ai-model/model/model_weights.pkl
+*.joblib
+
+# Project data assets that should be versioned
+!SmartSignLanguage/public/data/
+!SmartSignLanguage/public/data/**
+!SmartSignLanguage/legacy-converters/Text-to-Sign-Convertor/data/
+!SmartSignLanguage/legacy-converters/Text-to-Sign-Convertor/data/**
+
+# ===== OS SPECIFIC =====
+.DS_Store
+Thumbs.db
+*.cache
+
+# ===== ENV FILES =====
+.env
+.env.local
+.env.*.local
+
+service-account-key.json
+SmartSignLanguage/public/data/combined_avg_landmarks.json
